@@ -1,0 +1,71 @@
+services:
+  # ── S3 对象存储 ────────────────────────────────────────────
+  minio:
+    image: minio/minio:latest
+    container_name: minio
+    command: server /data --console-address ":9001"
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 3s
+      timeout: 3s
+      retries: 5
+
+  # ── 建 MinIO bucket ────────────────────────────────────────
+  minio-create-bucket:
+    image: minio/mc:latest
+    container_name: minio-create-bucket
+    depends_on:
+      minio:
+        condition: service_healthy
+    entrypoint: >
+      /bin/sh -c "
+      mc alias set local http://minio:9000 minioadmin minioadmin;
+      mc mb --ignore-existing local/iceberg-warehouse;
+      echo '✅ Bucket iceberg-warehouse ready';
+      "
+
+  # ── Apache Polaris REST Catalog ────────────────────────────
+  polaris:
+    image: apache/polaris:1.7.0
+    container_name: polaris
+    ports:
+      - "8181:8181"
+      - "8182:8182"
+    environment:
+      POLARIS_BOOTSTRAP_CREDENTIALS: "POLARIS,root,s3cr3t"
+      JAVA_OPTS: "-Xmx512m"
+      # Polaris 需要 S3 配置来操作 MinIO（建表时服务端需要访问 S3）
+      AWS_REGION: "us-east-1"
+      AWS_ENDPOINT_URL: "http://minio:9000"
+      AWS_ACCESS_KEY_ID: "minioadmin"
+      AWS_SECRET_ACCESS_KEY: "minioadmin"
+    depends_on:
+      minio:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8182/q/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # ── 初始化 Polaris catalog ─────────────────────────────────
+  setup:
+    image: alpine/curl:latest
+    container_name: polaris-setup
+    depends_on:
+      polaris:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "/scripts/setup.sh"]
+    volumes:
+      - ./scripts:/scripts:ro
+
+volumes:
+  minio_data:
