@@ -4,16 +4,7 @@ Iceberg + Polaris REST Catalog 验证
 Polaris 管理元数据（表 schema、分区、快照）、PyIceberg 直写 MinIO 数据文件
 """
 
-import os
-
-# ── MinIO S3 凭证（PyIceberg 需要直连 S3 读写数据文件）──────────
-os.environ["AWS_ENDPOINT_URL"] = "http://localhost:9000"
-os.environ["AWS_ACCESS_KEY_ID"] = "minioadmin"
-os.environ["AWS_SECRET_ACCESS_KEY"] = "minioadmin"
-os.environ["AWS_REGION"] = "us-east-1"
-os.environ["AWS_ALLOW_HTTP"] = "true"
-
-from pyiceberg.catalog import load_catalog
+from narwhal import get_catalog
 from pyiceberg.schema import Schema
 from pyiceberg.types import (
     NestedField, IntegerType, StringType, DoubleType, TimestampType,
@@ -26,30 +17,9 @@ def main():
     print("🧊  Iceberg + Polaris REST Catalog 验证")
     print("=" * 60)
 
-    # ── 1. 获取 token 并连接 Polaris ──────────────────────────
+    # ── 1. 连接 Polaris ──────────────────────────────────────
     print("\n📡 [1/6] 连接 Polaris REST Catalog...")
-    import subprocess, json as _json
-    token_resp = _json.loads(subprocess.run([
-        "curl", "-s", "http://localhost:8181/api/catalog/v1/oauth/tokens",
-        "-d", "grant_type=client_credentials&scope=PRINCIPAL_ROLE:ALL&client_id=root&client_secret=s3cr3t",
-    ], capture_output=True, text=True).stdout)
-    token = token_resp["access_token"]
-
-    catalog = load_catalog(
-        "demo_catalog",
-        **{
-            "type": "rest",
-            "uri": "http://localhost:8181/api/catalog",
-            "token": token,
-            "warehouse": "demo_catalog",
-            # MinIO S3 配置（PyIceberg 直写数据文件需要）
-            "s3.endpoint": "http://localhost:9000",
-            "s3.access-key-id": "minioadmin",
-            "s3.secret-access-key": "minioadmin",
-            "s3.region": "us-east-1",
-            "s3.path-style-access": "true",
-        }
-    )
+    catalog = get_catalog()
     print(f"   ✅ 已连接: {catalog}")
 
     # ── 2. 创建 Namespace ────────────────────────────────────

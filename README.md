@@ -1,132 +1,162 @@
 # Narwhal
 
-🐋 A local exploration environment for Apache Iceberg and Polaris
+🐋 数据湖多引擎实战实验室 — Iceberg + Polaris + MinIO 之上，对比六大引擎
 
-## What is Narwhal
+## 定位
 
-Narwhal is a self-contained, hands-on environment for learning and validating the full Apache Iceberg + Polaris stack on a single machine. It goes from zero to a working end-to-end pipeline — Polaris REST Catalog, MinIO object storage, PyIceberg read/write, RBAC, and the complete Iceberg table lifecycle — with every step documented and every API call explained.
+Narwhal 在单机上搭建完整的 Iceberg 数据湖环境，并在此之上运行 **Spark、Ray、Daft、Arrow、Lance** 六大引擎的实战对比。每个引擎都编写了它独有、其他引擎做不了的代码示例。
 
-It is also a curated knowledge base covering catalog selection, Iceberg internals, production troubleshooting, and interview preparation, built from practical verification rather than secondhand summaries.
+```
+                      ┌─────────────────────────────────────┐
+                      │           计算引擎层                  │
+                      │  Spark    Ray    Daft               │
+                      │  (SQL)   (ML)   (Rust)              │
+                      │        ↗  ↖  ↗  ↖                   │
+                      │  Arrow (内存列式)  Lance (磁盘列式)   │
+                      └──────┬──────────────────┬───────────┘
+                             │ 元数据 (REST)      │ 数据 (S3)
+                             ▼                  ▼
+                      ┌──────────────┐   ┌──────────────┐
+                      │   Polaris     │   │    MinIO      │
+                      │  表名→文件路径 │   │  parquet 文件  │
+                      │  RBAC 权限    │   │  metadata.json│
+                      └──────────────┘   └──────────────┘
+```
 
 ## Quick Start
 
 ```bash
-# 1. Start services (MinIO + Polaris)
-docker compose up -d
+git clone <repo> && cd narwhal
 
-# 2. Install Python dependencies
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
+# 一键启动
+make all               # 启动服务 → 安装依赖 → RBAC → 验证
 
-# 3. Initialize RBAC
-bash scripts/init_rbac.sh
+# 或分步操作
+make start             # 启动 MinIO + Polaris
+make install           # uv sync --extra all
+make rbac              # 初始化 RBAC
+make verify            # 核心验证
 
-# 4. End-to-end verification: create → write → query → snapshot
-python verify.py
-
-# 5. Explore all 35 API endpoints
-python explore_api.py
+# 引擎对比
+make spark             # Spark: SQL 窗口/流/ML
+make ray               # Ray: Actor/ML/DAG
+make daft              # Daft: 惰性/Rust/交互式
+make arrow             # Arrow: Compute/Flight/IPC
+make lance             # Lance: 列索引/向量/upsert
 ```
 
-## Architecture
+## 引擎能力矩阵
 
-```
- PyIceberg / Spark / Flink / Trino
-        │                    │
-   metadata (REST)    data (S3 API)
-        │                    │
-        ▼                    ▼
-┌──────────────┐     ┌──────────────┐
-│   Polaris     │     │    MinIO      │
-│  (Catalog)    │     │  (Data Lake)  │
-│              │     │              │
-│ · table→path │     │ · parquet    │
-│ · schema     │     │ · metadata   │
-│ · RBAC       │     │ · manifest   │
-│ · snapshot   │     │              │
-└──────────────┘     └──────────────┘
-```
+| 能力 | Spark | Ray | Daft | Arrow | Lance |
+|------|:---:|:---:|:---:|:---:|:---:|
+| **SQL 窗口函数** (ROW/RANK/LAG) | ✅ | ❌ | ❌ | ❌ | ❌ |
+| **多表 JOIN + CTE** | ✅ | ❌ | ⚠️ | ❌ | ❌ |
+| **Structured Streaming** | ✅ | ❌ | ❌ | ❌ | ❌ |
+| **ML Pipeline** (SQL→特征→训练) | ✅ | ⚠️ | ❌ | ❌ | ❌ |
+| **Actor 有状态对象** | ❌ | ✅ | ❌ | ❌ | ❌ |
+| **自定义 ML 训练循环** | ❌ | ✅ | ❌ | ❌ | ❌ |
+| **DAG 显式编排** | ❌ | ✅ | ❌ | ❌ | ❌ |
+| **惰性执行 + EXPLAIN** | ❌ | ❌ | ✅ | ❌ | ❌ |
+| **Rust 引擎** (无 JVM) | ❌ | ❌ | ✅ | ❌ | ❌ |
+| **图片 DataFrame** | ❌ | ❌ | ✅ | ❌ | ❌ |
+| **C++ Compute** (GIL-free) | ❌ | ❌ | ❌ | ✅ | ❌ |
+| **Flight RPC** | ❌ | ❌ | ❌ | ✅ | ❌ |
+| **IPC 零拷贝** | ❌ | ❌ | ❌ | ✅ | ❌ |
+| **列级随机访问** | ❌ | ❌ | ❌ | ❌ | ✅ |
+| **内置向量搜索** | ❌ | ❌ | ❌ | ❌ | ✅ |
+| **行级 upsert** | ❌ | ❌ | ❌ | ❌ | ✅ |
+| **版本化数据集** | ❌ | ❌ | ❌ | ❌ | ✅ |
 
-Polaris stores pointers. MinIO stores data. The compute engine talks to both — metadata through Polaris, data files directly to MinIO.
+## 服务端点
 
-## Project Structure
+| 服务 | 端口 | 用途 | 凭证 |
+|------|------|------|------|
+| Polaris REST API | `:8181` | Iceberg REST Catalog 协议 | root / s3cr3t |
+| Polaris Mgmt | `:8182` | Health `/q/health` + RBAC 管理 | — |
+| MinIO S3 API | `:9000` | 数据文件读写 | minioadmin / minioadmin |
+| MinIO Console | `:9001` | Web UI 浏览文件 | minioadmin / minioadmin |
+
+> **注意：** Iceberg 不是独立服务，不监听任何端口。它是协议 + 文件格式。REST Catalog 协议由 Polaris `:8181` 提供，数据文件直接存在 MinIO `:9000`。
+
+## 项目结构
 
 ```
 narwhal/
-├── docker-compose.yml              # MinIO + Polaris + init containers
-├── scripts/
-│   ├── setup.sh                    # Docker-side: create bucket + catalog
-│   └── init_rbac.sh                # Host-side: RBAC roles and grants
-├── verify.py                       # Full Iceberg lifecycle verification
-├── explore_api.py                  # All 35 Polaris API endpoints walkthrough
-├── requirements.txt
-├── docs/
-│   ├── 01-iceberg-catalog-guide.md     # Catalog landscape — Polaris, HMS, Glue, Nessie, Unity
-│   ├── 02-polaris-setup.md             # Setup walkthrough — architecture, config, verification
-│   ├── 03-polaris-api-reference.md     # Every Polaris API with curl body format
-│   ├── 04-rbac-guide.md                # RBAC model — Principal, Role, Grant, correct body format
-│   ├── 05-troubleshooting.md           # 12 pitfalls from Docker pull to PyArrow type alignment
-│   ├── 06-polaris-architecture.md      # Deep dive — binding, storage, multi-engine, persistence
-│   ├── 07-iceberg-internals.md         # Iceberg internals — snapshot, schema evolution, partitioning, OCC
-│   └── 08-production-and-interview.md  # Production issues + 4-tier interview question map
-└── README.md
+├── pyproject.toml         ← uv 项目管理 (含构建配置)
+├── docker-compose.yml      ← MinIO + Polaris 服务编排
+├── Makefile                ← 统一命令入口
+├── README.md
+│
+├── narwhal/                ← 共享 Python 包
+│   ├── __init__.py         ← from narwhal import get_catalog
+│   ├── config.py           ← Polaris/MinIO 配置常量
+│   └── catalog.py          ← catalog 连接单例 + S3 filesystem
+│
+├── verify/                 ← 验证脚本
+│   ├── verify.py           ← 核心: 建表→写→查→快照
+│   └── explore_api.py      ← 35 个 Polaris API 遍历
+│
+├── engines/               ← 引擎对比示例
+│   ├── spark_unique.py     ← ANSI SQL / JOIN / Streaming / ML
+│   ├── ray_unique.py       ← Actor / 分布式训练 / DAG
+│   ├── daft_unique.py      ← 惰性优化 / Rust / 交互式
+│   ├── daft_multimodal.py  ← 图片 DataFrame / 联合过滤 / Tensor
+│   ├── arrow_unique.py     ← C++ Compute / Flight RPC / IPC
+│   └── lance_unique.py     ← 列索引 / 向量搜索 / upsert / 版本
+│
+├── scripts/                ← Shell 脚本
+│   ├── setup.sh            ← Docker 内: bucket + catalog 初始化
+│   ├── init_rbac.sh        ← Host 侧: RBAC 角色权限初始化
+│   └── start.sh            ← 一键: 启动→安装→验证 (兼容旧入口)
+│
+└── docs/                   ← 12 篇专题文档
+    ├── 00-data-lake-architecture.md      ← 数据湖架构全解
+    ├── 01-iceberg-catalog-guide.md       ← Catalog 选型对比
+    ├── 02-polaris-setup.md               ← Polaris 搭建详解
+    ├── 03-polaris-api-reference.md       ← 全部 API curl 示例
+    ├── 04-rbac-guide.md                  ← RBAC 权限模型
+    ├── 05-troubleshooting.md             ← 12 个踩坑记录
+    ├── 06-polaris-architecture.md        ← Polaris 架构深解
+    ├── 07-iceberg-internals.md           ← Iceberg 内部机制
+    ├── 08-production-level-lakehouse.md  ← 生产运维
+    ├── 09-lance-format-guide.md          ← Lance vs Parquet、向量搜索
+    ├── 10-arrow-deep-dive.md             ← 内存布局、零拷贝、Flight
+    └── 11-multi-engine-comparison.md     ← 六大引擎实测对比
 ```
 
-## Services
+## 在这里你可以
 
-| Service | Port | Purpose |
-|---------|------|---------|
-| MinIO S3 API | 9000 | S3-compatible object storage |
-| MinIO Console | 9001 | Web UI (minioadmin / minioadmin) |
-| Polaris REST API | 8181 | Iceberg REST Catalog + Management API |
-| Polaris Health | 8182 | Health endpoint `/q/health` |
+| 目标 | 命令 |
+|------|------|
+| 理解 Iceberg 表格式 | `make verify` — 观察 metadata/manifest/parquet 如何生成 |
+| 对比六大引擎独有能力 | `make engines` — 依次运行全部引擎示例 |
+| 学习 Polaris 全部 API | `make api` — 35 个端点，真实 HTTP 请求和响应 |
+| 理解 RBAC 权限模型 | `make rbac` — 看为什么 root 会 403、如何修复 |
+| 验证 Arrow 零拷贝性能 | `make arrow` — 100万行过滤 4ms |
+| 体验 Lance 向量搜索 | `make lance` — 5万条 128维 Top-5 搜索 11ms |
+| 处理多模态数据 | `make daft-mm` — 图片+结构化联合查询 |
+| 生产级湖仓 | `docs/08-production-level-lakehouse.md` |
 
-## What You Can Do Here
+## 核心发现
 
-| Goal | How |
-|------|-----|
-| Understand Iceberg table format | Run `verify.py` — watch metadata, manifest, parquet files appear in MinIO |
-| Learn the Polaris API surface | Run `explore_api.py` — 35 endpoints, actual HTTP requests and responses |
-| Debug RBAC permissions | Follow `docs/04-rbac-guide.md` — see why root gets 403 and how to fix it |
-| Test multi-engine interop | Spark creates a table → PyIceberg writes → check via REST API |
-| Prepare for interviews | Study `docs/08-production-and-interview.md` — 4 levels, 10 progressive questions |
-| Troubleshoot production issues | Cross-reference `docs/05-troubleshooting.md` with real symptoms |
+**Polaris:**
+- Polaris 只存 `metadata-location` 字符串 — 完整的 Iceberg 元数据都在 MinIO 上
+- RBAC 是 Polaris 原生内置 — `catalog_admin` 默认不含 `CATALOG_MANAGE_CONTENT`，root 也建不了表
 
-## Common Commands
+**多引擎实测:**
+- Arrow C++ kernel 比 Pandas 快 5x (100 万行过滤 4ms vs 21ms)
+- Lance 向量索引比暴力搜索快 80x (5 万条 128 维)
+- Daft Rust 引擎 0.003s 处理 5000 行 — Spark JVM 启动就要 3-5s
+- Ray Actor 可以跨批次累积状态 — Spark executor 每次任务新建
 
-```bash
-# Service management
-docker compose ps
-docker compose logs -f polaris
-docker compose down              # data lost (Polaris is in-memory)
+**环境:**
+- PyIceberg 需通过 catalog properties 传 S3 配置，PyArrow S3FileSystem 不读 AWS 环境变量
+- Iceberg 1.7.0 Spark Runtime 只有 Scala 2.13 版本，PySpark 3.5 默认 Scala 2.12
+- Docker alpine/curl 的 `sh` 不支持 CRLF 行尾脚本
 
-# Verification
-source .venv/bin/activate && python verify.py
+## 前置条件
 
-# API learning
-source .venv/bin/activate && python explore_api.py
-
-# Manual API calls (after getting a token)
-TOKEN=$(curl -s http://localhost:8181/api/catalog/v1/oauth/tokens \
-  -d 'grant_type=client_credentials&scope=PRINCIPAL_ROLE:ALL&client_id=root&client_secret=s3cr3t' \
-  | python3 -c "import sys,json; print(json.load(sys.stdin)['access_token'])")
-
-curl -s http://localhost:8181/api/management/v1/catalogs \
-  -H "Authorization: Bearer $TOKEN" | python3 -m json.tool
-```
-
-## Key Discoveries Documented Here
-
-- **Polaris stores only a metadata-location string** — the full Iceberg metadata (schema, snapshots, manifests) lives in MinIO
-- **Polaris RBAC is native and always-on** — `catalog_admin` role lacks `CATALOG_MANAGE_CONTENT` by default, so root cannot create tables until you grant it
-- **PUT grants expect a single object, not an array** — `{"type":"catalog","privilege":"..."}` works; wrapping it in `{"grants":[...]}` silently fails
-- **PyArrow S3FileSystem ignores standard AWS env vars** — S3 config must be passed through PyIceberg catalog properties
-- **PyIceberg's auto-OAuth sends incompatible scopes** — use manual token acquisition with `PRINCIPAL_ROLE:ALL`
-- **Create-table body format is strict** — `partition-spec` is an object, not an array; `write-order` not `sort-order`; `stage-create` cannot be omitted
-
-## Prerequisites
-
-- Docker Desktop (Apple Silicon native — `apache/polaris:1.7.0` is ARM64)
+- Docker Desktop (Apple Silicon — `apache/polaris:1.7.0` 是 ARM64)
 - Python 3.11+
+- [uv](https://docs.astral.sh/uv/) — `brew install uv`
 - macOS / Linux / WSL2

@@ -27,24 +27,23 @@ echo "   ✅ 服务就绪"
 
 # ── 安装 Python 依赖 ─────────────────────────────────────
 echo ""
-echo "🐍 [2/3] 安装 Python 依赖..."
-VENV_DIR=".venv"
-if [ ! -d "$VENV_DIR" ]; then
-  python3 -m venv "$VENV_DIR"
+echo "🐍 [2/3] 安装 Python 依赖 (uv)..."
+if ! command -v uv &> /dev/null; then
+  echo "   ❌ 请先安装 uv: brew install uv 或 curl -LsSf https://astral.sh/uv/install.sh | sh"
+  exit 1
 fi
-source "$VENV_DIR/bin/activate"
-pip install --upgrade pip -q
-pip install -r requirements.txt -q
+uv sync --extra all -q
 echo "   ✅ 依赖就绪"
 
 # ── 验证 ─────────────────────────────────────────────────
 echo ""
 echo "🚀 [3/3] 运行验证..."
-python verify.py
+uv run python verify.py
 
 echo ""
 echo "═══ 命令备忘 ═══"
-echo "  重跑验证:  source .venv/bin/activate && python verify.py"
+echo "  重跑验证:  uv run python verify.py"
+echo "  引擎示例:  uv run python examples/spark_unique.py"
 echo "  停止服务:  docker compose down"
 echo "  查看日志:  docker compose logs -f polaris"
 echo "  MinIO:     http://localhost:9001 (minioadmin/minioadmin)"

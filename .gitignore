@@ -1,1 +1,7 @@
 .venv
+uv.lock
+__pycache__/
+*.pyc
+.spark/
+jars/
+/tmp/
